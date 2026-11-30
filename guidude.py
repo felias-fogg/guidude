@@ -29,7 +29,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "GUIDude"
-APP_VERSION = "0.11.0"
+APP_VERSION = "0.11.1"
 
 
 # ---------------------------------------------------------------------------
@@ -2081,7 +2081,7 @@ class App:
         # program it: leave them out unless that port is the current one.
         cur = self.current_port()
         owners = {p: d for d in self.usb_devs for p in d.ports}
-        vals += [p + PORT_SEP + d.describe() for p, d in sorted(owners.items())
+        vals += [p + PORT_SEP + d.describe() for p, d in owners.items()   # in usb_devs order
                  if not self._is_tool(d) or p == cur]
         vals += [p for p in list_serial_ports() if p not in owners]
         self.port_cb["values"] = vals
@@ -2224,6 +2224,10 @@ class App:
         new = {d.key(): d for d in devs}
         if old.keys() == new.keys():
             return
+        # keep the order the user knows: devices still there keep their place,
+        # new ones (also one that re-enumerated after a reset) go to the end
+        pos = {k: i for i, k in enumerate(old)}
+        devs = sorted(devs, key=lambda d: pos.get(d.key(), len(pos)))
         self.usb_devs = devs
         added = self._relevant([new[k] for k in new if k not in old])
         removed = self._relevant([old[k] for k in old if k not in new])
@@ -2244,7 +2248,19 @@ class App:
             v[1] & pm and (self._matches(v, d) if self._is_tool(d)
                            else v[3] == ad.CONNTYPE_SERIAL and d.ports)
             for v in self.pgms.values())]
-        if usable:
+        # Is the hardware of the selected programmer still connected? Then a
+        # device that appears is no reason to switch, e.g. an Arduino Micro
+        # that re-enumerates because the programmer reset it
+        info = self.pgms.get(self.pgm_cb.get())
+        port = self.current_port()
+        if info is None:
+            in_use = False
+        elif info[3] == ad.CONNTYPE_USB and port.startswith("usb"):
+            in_use = any(self._matches(info, x) and (port == "usb" or x.serial == port[4:])
+                         for x in devs)
+        else:       # the serial port of a connected USB device (board, adapter)
+            in_use = not port.startswith("usb") and self._port_owner(port) is not None
+        if usable and not in_use:
             d = usable[-1]                     # plugging in = intent to use it
             if self._is_tool(d):
                 tools = [x for x in devs if self._is_tool(x)]
